@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>My English British</title>
+  <meta name="description" content="Your British English companion — speak or write, get corrections.">
+  <link rel="manifest" href="/manifest.json">
+  <style>
+    :root { --bg:#f8fafc; --card:#fff; --primary:#0ea5e9; --accent:#10b981; --muted:#6b7280; }
+    body{font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; background:var(--bg); margin:0; padding:0; color:#111}
+    .app{max-width:800px;margin:0 auto;padding:18px}
+    header{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+    h1{margin:0;font-size:20px}
+    .chat{background:var(--card);border-radius:12px;padding:12px;min-height:360px;box-shadow:0 6px 18px rgba(2,6,23,0.06);overflow:auto}
+    .msg{padding:8px;margin:8px 0;border-radius:10px;max-width:85%}
+    .msg.user{background:#dbf3ff;align-self:flex-end;margin-left:auto;text-align:right}
+    .msg.bot{background:#e8fff0;align-self:flex-start;margin-right:auto;text-align:left}
+    .controls{display:flex;gap:8px;margin-top:10px;align-items:flex-end}
+    textarea{flex:1;padding:10px;border-radius:8px;border:1px solid #e6eef5;min-height:56px}
+    button{background:var(--primary);color:white;padding:10px 12px;border-radius:8px;border:0;cursor:pointer}
+    .btn-secondary{background:var(--accent)}
+    .transcript{margin-top:8px;color:var(--muted);font-size:14px}
+    footer{margin-top:12px;font-size:12px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <img src="icon-192.png" width="48" height="48" alt="logo" />
+      <div>
+        <h1>My English British</h1>
+        <div style="font-size:13px;color:#374151">Hello! I’m your English companion. Speak or write to start.</div>
+        <div style="font-size:12px;color:#6b7280">Hola — Tu compañero para practicar inglés británico. Habla o escribe para comenzar.</div>
+      </div>
+    </header>
+
+    <main class="chat" id="chat" aria-live="polite" role="log" style="display:flex;flex-direction:column;">
+    </main>
+
+    <div class="controls">
+      <textarea id="text" placeholder="Type or use the Speak button..."></textarea>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button id="speakBtn">Speak / Hablar</button>
+        <button id="sendBtn" class="btn-secondary">Send / Enviar</button>
+      </div>
+    </div>
+    <div class="transcript" id="transcript">(no speech yet)</div>
+    <footer>Tip: Use Chrome/Edge on Android for best speech support. / Consejo: Usa Chrome/Edge en Android para mejor dictado.</footer>
+  </div>
+
+  <script>
+    const chatEl = document.getElementById('chat');
+    const textEl = document.getElementById('text');
+    const sendBtn = document.getElementById('sendBtn');
+    const speakBtn = document.getElementById('speakBtn');
+    const transcriptEl = document.getElementById('transcript');
+
+    function addMessage(from, text) {
+      const d = document.createElement('div');
+      d.className = 'msg ' + (from === 'user' ? 'user' : 'bot');
+      d.innerHTML = '<div style="font-size:12px;color:#374151">' + (from === 'user' ? 'You / Tú' : 'Companion / Compañero') + '</div><div style="margin-top:6px">' + escapeHtml(text) + '</div>';
+      chatEl.appendChild(d);
+      chatEl.scrollTop = chatEl.scrollHeight;
+    }
+    function escapeHtml(s){ return s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }
+
+    async function sendText(txt){
+      if(!txt) return;
+      addMessage('user', txt);
+      textEl.value = '';
+      transcriptEl.textContent = '(processing...)';
+      try {
+        const res = await fetch('/api/correct', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ text: txt, target: 'british' })
+        });
+        if(res.ok){
+          const j = await res.json();
+          if(j.corrected) addMessage('bot', 'Correction: ' + j.corrected);
+          if(j.reply) addMessage('bot', j.reply);
+        } else {
+          const txt2 = await res.text();
+          addMessage('bot', 'Error from server: ' + txt2);
+        }
+      } catch(e){
+        console.error(e);
+        addMessage('bot', 'Cannot reach correction server. Asegúrate que el servidor esté funcionando.');
+      } finally {
+        transcriptEl.textContent = '(no speech yet)';
+      }
+    }
+
+    sendBtn.addEventListener('click', async ()=> { await sendText(textEl.value.trim()); });
+
+    let recognition = null;
+    let listening = false;
+    if('webkitSpeechRecognition' in window || 'SpeechRecognition' in window){
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      recognition = new SpeechRecognition();
+      recognition.lang = 'en-GB';
+      recognition.interimResults = true;
+      recognition.continuous = true;
+      recognition.onresult = (ev)=>{
+        let interim=''; let final='';
+        for(let i=ev.resultIndex;i<ev.results.length;i++){
+          const r = ev.results[i];
+          if(r.isFinal) final += r[0].transcript;
+          else interim += r[0].transcript;
+        }
+        transcriptEl.textContent = final || interim;
+      };
+      recognition.onend = ()=>{ listening=false; speakBtn.textContent='Speak / Hablar'; };
+      recognition.onerror = (e)=>{ console.warn(e); transcriptEl.textContent = 'Speech error: ' + e.error; listening=false; speakBtn.textContent='Speak / Hablar'; };
+    } else {
+      speakBtn.disabled = true;
+      transcriptEl.textContent = 'Speech not supported in this browser.';
+    }
+
+    speakBtn.addEventListener('click', ()=>{
+      if(!recognition) return;
+      if(listening){ recognition.stop(); listening=false; speakBtn.textContent='Speak / Hablar'; }
+      else { recognition.start(); listening=true; speakBtn.textContent='Stop'; }
+    });
+
+    textEl.addEventListener('keydown', (e)=>{ if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); sendBtn.click(); } });
+  </script>
+</body>
+</html>
